@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livekit-plugins-accelvoice"
+dynamic = ["version"]
+description = "Accelvoice for LiveKit Agents: speech-to-text that also ends the turn and answers your questions while the caller is still speaking"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [{ name = "Accelvoice", email = "support@accelvoice.io" }]
+dependencies = [
+    "livekit-agents>=1.9,<2",
+    "accelvoice>=1.1,<2",
+]
+keywords = ["livekit", "accelvoice", "voice", "realtime", "speech", "stt", "early-decision"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://accelvoice.io"
+Repository = "https://github.com/accelvoice/accelvoice-livekit"
+Issues = "https://github.com/accelvoice/accelvoice-livekit/issues"
+
+[tool.hatch.version]
+path = "livekit/plugins/accelvoice/version.py"
+
+# `livekit` and `livekit.plugins` are namespaces shared with LiveKit's own
+# packages, so neither has an __init__ here.
+[tool.hatch.build.targets.wheel]
+packages = ["livekit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/livekit", "/README.md", "/LICENSE", "/NOTICE", "/CHANGELOG.md"]

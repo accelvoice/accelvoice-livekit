@@ -1,0 +1,92 @@
+# Accelvoice for LiveKit Agents
+
+Speech-to-text from [Accelvoice](https://accelvoice.io) for
+[LiveKit Agents](https://docs.livekit.io/agents/), with two things on the same
+connection that a transcript alone cannot give:
+
+- **The end of the turn.** The API closes a turn when the caller sounds
+  finished, not when they have merely gone quiet.
+- **Decisions.** Your own questions about what the caller wants, answered
+  several times a second while they are still speaking.
+
+## Installation
+
+```bash
+pip install livekit-plugins-accelvoice
+```
+
+Create an API key in the [console](https://console.accelvoice.io) and set it
+as `ACCELVOICE_API_KEY`.
+
+## Usage
+
+```python
+from livekit.agents import AgentSession, TurnHandlingOptions
+from livekit.plugins import accelvoice
+
+session = AgentSession(
+    stt=accelvoice.STT(),
+    # let Accelvoice decide when the caller has finished speaking
+    turn_handling=TurnHandlingOptions(turn_detection="stt"),
+    # ... llm, tts, etc.
+)
+```
+
+That is all a transcript and turn detection need.
+
+## Decisions
+
+Give the STT the questions you want answered, and listen for
+`decision_updated`. A reading arrives while the caller is still speaking, so
+the agent can prepare before the turn ends.
+
+```python
+stt = accelvoice.STT(
+    questions=[
+        {
+            "id": "refund",
+            "question": "Is the caller requesting a refund?",
+            "options": [
+                {"id": "yes", "text": "Yes"},
+                {"id": "no", "text": "No"},
+                {"id": "unclear", "text": "Not enough information"},
+            ],
+        }
+    ],
+)
+
+@stt.on("decision_updated")
+def on_decision(reading: accelvoice.DecisionReading) -> None:
+    print(reading.selected)  # {"refund": "yes"}
+```
+
+A reading can change until `reading.final` is true, which it is on the one
+reading made as the turn closes. `reading.results` carries every option with
+its probability.
+
+`end_of_turn_updated` reports the API's own judgement of whether the caller
+has finished, as an `EndOfTurnReading` with `status`, `probability` and
+`threshold`.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `questions` | The questions to decide. Leave out for transcription and turns alone. |
+| `language` | Two-letter language to transcribe. Detected when left out. |
+| `eagerness` | `"high"` closes a turn soonest, `"low"` waits longest. |
+| `window_ms` | How much recent audio each decision reading considers. |
+| `updates_interval_ms` | How often a decision reading is reported. |
+| `reset_each_turn` | Whether each turn's readings forget earlier audio. Default `True`. |
+| `api_key` | The server key. Read from `ACCELVOICE_API_KEY` when left out. |
+
+`stt.update_options(...)` changes any of them during a call. An open stream
+moves to a new session with the new options.
+
+Audio goes to the API at 24 kHz; the plugin resamples whatever the room
+delivers.
+
+## Licence
+
+Apache-2.0. Use of the Accelvoice API is governed by the Accelvoice terms of
+service.
