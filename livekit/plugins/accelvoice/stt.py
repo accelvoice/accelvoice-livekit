@@ -29,7 +29,7 @@ from livekit.agents.utils import is_given
 from accelvoice import PCM_BYTES_PER_SECOND, PCM_SAMPLE_RATE, AccelvoiceClient
 from accelvoice import APIError as AccelvoiceAPIError
 from accelvoice.realtime import RealtimeConnection
-from accelvoice.types import RealtimeSessionConfig
+from accelvoice.types import ContextMessage, RealtimeSessionConfig
 from livekit import rtc
 
 from .log import logger
@@ -46,6 +46,12 @@ EVENT_WAIT_S = 24 * 3600.0
 # the way sessions end. The call has not, so the next one is opened at once
 # and nobody is told an error happened.
 SESSION_ENDED = frozenset({"input_idle_timeout", "session_duration_exceeded", "session_closed"})
+# The API takes at most one change of the questions or messages a second.
+DECISIONS_UPDATE_S = 1.0
+# The API reads the last six messages of the conversation.
+MAX_MESSAGES = 6
+# What an open session takes in place. Anything else is fixed when it opens.
+LIVE_OPTIONS = frozenset({"questions", "messages"})
 
 
 @dataclass
@@ -87,6 +93,7 @@ class EndOfTurnReading:
 @dataclass
 class STTOptions:
     questions: list[dict[str, Any]] = field(default_factory=list)
+    messages: list[ContextMessage] = field(default_factory=list)
     language: str | None = None
     eagerness: Eagerness | None = None
     window_ms: int | None = None
@@ -123,6 +130,8 @@ def session_config(opts: STTOptions) -> RealtimeSessionConfig:
             "questions": opts.questions,
             "reset_each_turn": opts.reset_each_turn,
         }
+        if opts.messages:
+            decisions["messages"] = opts.messages
         if opts.window_ms is not None:
             decisions["window_ms"] = opts.window_ms
         if opts.updates_interval_ms is not None:
@@ -136,6 +145,7 @@ class STT(stt.STT[EventTypes]):
         self,
         *,
         questions: list[dict[str, Any]] | None = None,
+        messages: list[ContextMessage] | None = None,
         language: str | None = None,
         eagerness: Eagerness | None = None,
         window_ms: int | None = None,
@@ -150,6 +160,9 @@ class STT(stt.STT[EventTypes]):
             questions: The authored questions, as the API takes them: ``id``,
                 ``question`` and ``options`` each. Leave it out for
                 transcription and turn detection alone.
+            messages: The conversation so far, read with the questions so that
+                a short answer is understood as an answer to something. Never
+                sent unless given here or with :meth:`add_message`.
             language: The two-letter language to transcribe. Detected when None.
             eagerness: How sure the API must be that the caller has finished
                 before a pause closes the turn. ``"high"`` closes soonest,
@@ -181,6 +194,7 @@ class STT(stt.STT[EventTypes]):
         self._base_url = base_url
         self._opts = STTOptions(
             questions=list(questions or []),
+            messages=list(messages or [])[-MAX_MESSAGES:],
             language=language,
             eagerness=eagerness,
             window_ms=window_ms,
@@ -206,7 +220,11 @@ class STT(stt.STT[EventTypes]):
         language: NotGivenOr[str] = NOT_GIVEN,
         conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
     ) -> SpeechStream:
-        opts = replace(self._opts, questions=list(self._opts.questions))
+        opts = replace(
+            self._opts,
+            questions=list(self._opts.questions),
+            messages=list(self._opts.messages),
+        )
         if is_given(language):
             opts.language = _two_letter(language)
         stream = SpeechStream(
@@ -231,8 +249,9 @@ class STT(stt.STT[EventTypes]):
     ) -> None:
         """Change what the session is asked for, on this STT and its open streams.
 
-        A session is configured before its first audio and not after, so an
-        open stream moves to a new session with the new options.
+        New questions reach an open session in place, at most one change a
+        second, the latest winning. Every other option is fixed when a
+        session opens, so changing one moves an open stream to a new session.
         """
         changes: dict[str, Any] = {}
         if is_given(questions):
@@ -247,6 +266,18 @@ class STT(stt.STT[EventTypes]):
             changes["updates_interval_ms"] = updates_interval_ms
         if is_given(reset_each_turn):
             changes["reset_each_turn"] = reset_each_turn
+        self._apply(changes)
+
+    def add_message(self, role: Literal["user", "assistant"], content: str) -> None:
+        """Add a turn of the conversation for the questions to be read against.
+
+        The API reads the last six, so the oldest goes once there are six.
+        Nothing of the conversation is sent unless it is added here.
+        """
+        messages = [*self._opts.messages, ContextMessage(role=role, content=content)]
+        self._apply({"messages": messages[-MAX_MESSAGES:]})
+
+    def _apply(self, changes: dict[str, Any]) -> None:
         self._opts = replace(self._opts, **changes)
         for stream in self._streams:
             stream._update_options(changes)
@@ -269,6 +300,8 @@ class SpeechStream(stt.SpeechStream):
         self._api_key = api_key
         self._base_url = base_url
         self._reconnect = asyncio.Event()
+        self._decisions_changed = asyncio.Event()
+        self._decisions_sent_at = -DECISIONS_UPDATE_S
         self._finishing = False
         self._speaking = False
         self._transcript = ""
@@ -278,13 +311,19 @@ class SpeechStream(stt.SpeechStream):
 
     def _update_options(self, changes: dict[str, Any]) -> None:
         self._opts = replace(self._opts, **changes)
-        self._reconnect.set()
+        # A session with no questions is one with decisions off, which only a
+        # new session can be.
+        if changes.keys() <= LIVE_OPTIONS and self._opts.questions:
+            self._decisions_changed.set()
+        else:
+            self._reconnect.set()
 
     async def _run(self) -> None:
         kwargs = {"base_url": self._base_url} if self._base_url else {}
         async with AccelvoiceClient(self._api_key, **kwargs) as client:
             while True:
                 self._reconnect.clear()
+                self._decisions_changed.clear()
                 try:
                     if await self._run_session(client):
                         return
@@ -307,8 +346,14 @@ class SpeechStream(stt.SpeechStream):
         send = asyncio.create_task(self._send(conn), name="accelvoice.send")
         recv = asyncio.create_task(self._recv(conn), name="accelvoice.recv")
         reconnect = asyncio.create_task(self._reconnect.wait(), name="accelvoice.reconnect")
+        update = asyncio.create_task(self._update_decisions(conn), name="accelvoice.update")
         try:
-            await asyncio.wait({send, recv, reconnect}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(
+                {send, recv, reconnect, update}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if update.done():
+                # Raises why the update could not be sent; it never ends otherwise.
+                update.result()
             if recv.done():
                 # Raises the reason, when the API gave one for ending the session.
                 recv.result()
@@ -331,9 +376,9 @@ class SpeechStream(stt.SpeechStream):
             self._close_turn()
             return False
         finally:
-            for task in (send, recv, reconnect):
+            for task in (send, recv, reconnect, update):
                 task.cancel()
-            await asyncio.gather(send, recv, reconnect, return_exceptions=True)
+            await asyncio.gather(send, recv, reconnect, update, return_exceptions=True)
             await conn.close()
 
     async def _send(self, conn: RealtimeConnection) -> None:
@@ -346,6 +391,27 @@ class SpeechStream(stt.SpeechStream):
                 await conn.append_audio(pcm)
         self._finishing = True
         await conn.finish_session()
+
+    async def _update_decisions(self, conn: RealtimeConnection) -> None:
+        """Send the questions and messages each time they change, once a second at most.
+
+        Changes made within the second are sent together, as they stand when
+        it is over.
+        """
+        loop = asyncio.get_running_loop()
+        while True:
+            await self._decisions_changed.wait()
+            wait = self._decisions_sent_at + DECISIONS_UPDATE_S - loop.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._decisions_changed.clear()
+            # Each is sent whole. The API keeps what it already has of the
+            # messages and reads only the new ones.
+            decisions: dict[str, Any] = {"questions": self._opts.questions}
+            if self._opts.messages:
+                decisions["messages"] = self._opts.messages
+            self._decisions_sent_at = loop.time()
+            await conn.update_session({"decisions": decisions})  # type: ignore[typeddict-item]
 
     async def _recv(self, conn: RealtimeConnection) -> None:
         async for event in conn.events(timeout_s=EVENT_WAIT_S):
@@ -364,6 +430,10 @@ class SpeechStream(stt.SpeechStream):
                 self._event_ch.send_nowait(
                     stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
                 )
+
+        elif kind == "session.updated":
+            # The API's echo of what it applied, the messages included.
+            logger.debug("session updated: %s", (event.get("session") or {}).get("decisions"))
 
         elif kind == "accelvoice.transcript.updated":
             self._mark_provider_progress()

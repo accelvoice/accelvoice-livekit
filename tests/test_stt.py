@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
+import time
 import unittest
+from unittest import mock
 
 import aiohttp
 from aiohttp import web
@@ -13,6 +16,7 @@ from livekit.agents import stt as lkstt
 
 from livekit import rtc
 from livekit.plugins import accelvoice
+from livekit.plugins.accelvoice import stt as stt_module
 from livekit.plugins.accelvoice.stt import STTOptions, session_config
 
 QUESTIONS = [{"id": "refund", "question": "Is the caller requesting a refund?",
@@ -22,7 +26,7 @@ NO_RETRY = APIConnectOptions(max_retry=0)
 
 def make_app() -> web.Application:
     app = web.Application()
-    state: dict = {"sessions": [], "audio_bytes": 0, "connections": 0}
+    state: dict = {"sessions": [], "updates": [], "audio_bytes": 0, "connections": 0}
     app["state"] = state
 
     async def realtime(request: web.Request) -> web.WebSocketResponse:
@@ -45,6 +49,7 @@ def make_app() -> web.Application:
             kind = ev["type"]
             if kind == "session.update":
                 state["sessions"].append(ev["session"])
+                state["updates"].append((state["connections"], time.monotonic(), ev["session"]))
                 await ws.send_json({"type": "session.updated", "session": ev["session"]})
             elif kind == "input_audio_buffer.append":
                 state["audio_bytes"] += len(ev["audio"]) * 3 // 4
@@ -212,6 +217,54 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sessions[1]["decisions"]["questions"], QUESTIONS)
         self.assertEqual(sessions[1]["audio"]["input"]["transcription"],
                          {"previews": True, "language": "en"})
+
+    async def test_questions_and_messages_change_in_place_once_a_second_at_most(self) -> None:
+        stt = accelvoice.STT(questions=QUESTIONS, api_key="av_live_test", base_url=self.base_url)
+        stream = stt.stream(conn_options=NO_RETRY)
+        stream.push_frame(frame())
+        await asyncio.sleep(0.2)
+        moved = [dict(QUESTIONS[0], id="moved")]
+        with mock.patch.object(stt_module, "DECISIONS_UPDATE_S", 0.3):
+            stt.update_options(questions=moved)
+            for n in range(8):
+                stt.add_message("user" if n % 2 else "assistant", f"turn {n}")
+                stream.push_frame(frame())
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.4)
+        stream.end_input()
+        async for _ in stream:
+            pass
+
+        updates = self.app["state"]["updates"]
+        self.assertEqual({conn for conn, _, _ in updates}, {1}, "no new session was opened")
+        initial, *live = [session for _, _, session in updates]
+        self.assertNotIn("messages", initial["decisions"])
+        # Only the questions and the messages, and never two within the interval.
+        self.assertTrue(all(session.keys() == {"decisions"} for session in live))
+        times = [t for _, t, _ in updates[1:]]
+        self.assertTrue(all(b - a >= 0.29 for a, b in itertools.pairwise(times)), times)
+        self.assertLess(len(live), 8, "changes inside the interval are sent together")
+        # The last update carries the conversation as it ended: its last six turns.
+        last = live[-1]["decisions"]
+        self.assertEqual(last["questions"], moved)
+        self.assertEqual([m["content"] for m in last["messages"]],
+                         [f"turn {n}" for n in range(2, 8)])
+
+    async def test_removing_every_question_opens_a_session_without_decisions(self) -> None:
+        stt = accelvoice.STT(questions=QUESTIONS, api_key="av_live_test", base_url=self.base_url)
+        stream = stt.stream(conn_options=NO_RETRY)
+        stream.push_frame(frame())
+        await asyncio.sleep(0.2)
+        stt.update_options(questions=[])
+        for _ in range(10):
+            stream.push_frame(frame())
+            await asyncio.sleep(0.02)
+        stream.end_input()
+        async for _ in stream:
+            pass
+        sessions = self.app["state"]["sessions"]
+        self.assertEqual(len(sessions), 2)
+        self.assertNotIn("decisions", sessions[1])
 
 
 if __name__ == "__main__":

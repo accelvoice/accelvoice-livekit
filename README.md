@@ -72,6 +72,26 @@ A reading can change until `reading.final` is true, which it is on the one
 reading made as the turn closes. `reading.results` carries every option with
 its probability.
 
+### Changing the questions during a call
+
+`stt.update_options(questions=...)` sends the new questions to the open
+session, and the next reading answers them. Changes made within a second of
+each other are sent together, as they stand at the end of that second.
+
+### The conversation
+
+A short answer such as "yes" means something only next to what it answers.
+`stt.add_message(role, content)` adds a turn of the conversation, and every
+reading after it is made against the last six. Nothing of the conversation is
+sent unless you add it:
+
+```python
+@session.on("conversation_item_added")
+def on_item(ev) -> None:
+    if ev.item.role in ("user", "assistant") and ev.item.text_content:
+        stt.add_message(ev.item.role, ev.item.text_content)
+```
+
 `end_of_turn_updated` reports the API's own judgement of whether the caller
 has finished, as an `EndOfTurnReading` with `status`, `probability` and
 `threshold`.
@@ -81,6 +101,7 @@ has finished, as an `EndOfTurnReading` with `status`, `probability` and
 | Option | What it does |
 |---|---|
 | `questions` | The questions to decide. Leave out for transcription and turns alone. |
+| `messages` | The conversation so far, up to six turns. See above. |
 | `language` | Two-letter language to transcribe. Detected when left out. |
 | `eagerness` | `"high"` closes a turn soonest, `"low"` waits longest. |
 | `window_ms` | How much recent audio each decision reading considers. |
@@ -88,8 +109,8 @@ has finished, as an `EndOfTurnReading` with `status`, `probability` and
 | `reset_each_turn` | Whether each turn's readings forget earlier audio. Default `True`. |
 | `api_key` | The server key. Read from `ACCELVOICE_API_KEY` when left out. |
 
-`stt.update_options(...)` changes any of them during a call. An open stream
-moves to a new session with the new options.
+`stt.update_options(...)` changes any of them during a call. The questions
+change in place; any other option moves an open stream to a new session.
 
 Audio goes to the API at 24 kHz; the plugin resamples whatever the room
 delivers.
