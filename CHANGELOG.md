@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-The questions change in place during a call, and `add_message` gives the
-questions the conversation to be read against. Neither is sent more than
-once a second.
+The questions change in place during a call, and `messages` gives them the
+conversation to be read against: the last six turns, sent whole each time.
+Needs `accelvoice` 1.2.
 
 ## 0.1.0
 

@@ -81,15 +81,19 @@ each other are sent together, as they stand at the end of that second.
 ### The conversation
 
 A short answer such as "yes" means something only next to what it answers.
-`stt.add_message(role, content)` adds a turn of the conversation, and every
-reading after it is made against the last six. Nothing of the conversation is
-sent unless you add it:
+`stt.update_options(messages=...)` gives the questions the conversation to be
+read against: its last six turns at most, as they now stand, replacing what
+was sent before. Nothing of the conversation is sent unless you send it:
 
 ```python
 @session.on("conversation_item_added")
 def on_item(ev) -> None:
-    if ev.item.role in ("user", "assistant") and ev.item.text_content:
-        stt.add_message(ev.item.role, ev.item.text_content)
+    turns = [
+        {"role": item.role, "content": item.text_content}
+        for item in session.history.items
+        if getattr(item, "role", None) in ("user", "assistant") and item.text_content
+    ]
+    stt.update_options(messages=turns[-6:])
 ```
 
 `end_of_turn_updated` reports the API's own judgement of whether the caller
@@ -110,7 +114,8 @@ has finished, as an `EndOfTurnReading` with `status`, `probability` and
 | `api_key` | The server key. Read from `ACCELVOICE_API_KEY` when left out. |
 
 `stt.update_options(...)` changes any of them during a call. The questions
-change in place; any other option moves an open stream to a new session.
+and messages change in place; any other option moves an open stream to a new
+session.
 
 Audio goes to the API at 24 kHz; the plugin resamples whatever the room
 delivers.

@@ -28,6 +28,7 @@ from livekit.agents.utils import is_given
 
 from accelvoice import PCM_BYTES_PER_SECOND, PCM_SAMPLE_RATE, AccelvoiceClient
 from accelvoice import APIError as AccelvoiceAPIError
+from accelvoice.errors import SESSION_ENDED_CODES
 from accelvoice.realtime import RealtimeConnection
 from accelvoice.types import ContextMessage, RealtimeSessionConfig
 from livekit import rtc
@@ -42,13 +43,7 @@ RECEIPT_WAIT_S = 2.0
 # The API is quiet while the caller is, so no gap between events is a fault.
 # A socket that has really gone is caught by the SDK's own heartbeat.
 EVENT_WAIT_S = 24 * 3600.0
-# A session that ran its full length, or heard nothing for too long, has ended
-# the way sessions end. The call has not, so the next one is opened at once
-# and nobody is told an error happened.
-SESSION_ENDED = frozenset({"input_idle_timeout", "session_duration_exceeded", "session_closed"})
-# The API takes at most one change of the questions or messages a second.
-DECISIONS_UPDATE_S = 1.0
-# The API reads the last six messages of the conversation.
+# The API reads at most six messages of the conversation.
 MAX_MESSAGES = 6
 # What an open session takes in place. Anything else is fixed when it opens.
 LIVE_OPTIONS = frozenset({"questions", "messages"})
@@ -160,9 +155,10 @@ class STT(stt.STT[EventTypes]):
             questions: The authored questions, as the API takes them: ``id``,
                 ``question`` and ``options`` each. Leave it out for
                 transcription and turn detection alone.
-            messages: The conversation so far, read with the questions so that
-                a short answer is understood as an answer to something. Never
-                sent unless given here or with :meth:`add_message`.
+            messages: The conversation so far, its last six turns at most, read
+                with the questions so that a short answer is understood as an
+                answer to something. Never sent unless given here or with
+                :meth:`update_options`.
             language: The two-letter language to transcribe. Detected when None.
             eagerness: How sure the API must be that the caller has finished
                 before a pause closes the turn. ``"high"`` closes soonest,
@@ -194,7 +190,7 @@ class STT(stt.STT[EventTypes]):
         self._base_url = base_url
         self._opts = STTOptions(
             questions=list(questions or []),
-            messages=list(messages or [])[-MAX_MESSAGES:],
+            messages=_checked(messages or []),
             language=language,
             eagerness=eagerness,
             window_ms=window_ms,
@@ -241,6 +237,7 @@ class STT(stt.STT[EventTypes]):
         self,
         *,
         questions: NotGivenOr[list[dict[str, Any]]] = NOT_GIVEN,
+        messages: NotGivenOr[list[ContextMessage]] = NOT_GIVEN,
         language: NotGivenOr[str | None] = NOT_GIVEN,
         eagerness: NotGivenOr[Eagerness | None] = NOT_GIVEN,
         window_ms: NotGivenOr[int | None] = NOT_GIVEN,
@@ -249,13 +246,16 @@ class STT(stt.STT[EventTypes]):
     ) -> None:
         """Change what the session is asked for, on this STT and its open streams.
 
-        New questions reach an open session in place, at most one change a
-        second, the latest winning. Every other option is fixed when a
+        New questions and messages reach an open session in place, at most
+        one change a second, the latest winning. ``messages`` is the whole
+        conversation as it now stands and replaces what was sent before. Every other option is fixed when a
         session opens, so changing one moves an open stream to a new session.
         """
         changes: dict[str, Any] = {}
         if is_given(questions):
             changes["questions"] = list(questions)
+        if is_given(messages):
+            changes["messages"] = _checked(messages)
         if is_given(language):
             changes["language"] = _two_letter(language) if language else None
         if is_given(eagerness):
@@ -266,18 +266,6 @@ class STT(stt.STT[EventTypes]):
             changes["updates_interval_ms"] = updates_interval_ms
         if is_given(reset_each_turn):
             changes["reset_each_turn"] = reset_each_turn
-        self._apply(changes)
-
-    def add_message(self, role: Literal["user", "assistant"], content: str) -> None:
-        """Add a turn of the conversation for the questions to be read against.
-
-        The API reads the last six, so the oldest goes once there are six.
-        Nothing of the conversation is sent unless it is added here.
-        """
-        messages = [*self._opts.messages, ContextMessage(role=role, content=content)]
-        self._apply({"messages": messages[-MAX_MESSAGES:]})
-
-    def _apply(self, changes: dict[str, Any]) -> None:
         self._opts = replace(self._opts, **changes)
         for stream in self._streams:
             stream._update_options(changes)
@@ -301,7 +289,6 @@ class SpeechStream(stt.SpeechStream):
         self._base_url = base_url
         self._reconnect = asyncio.Event()
         self._decisions_changed = asyncio.Event()
-        self._decisions_sent_at = -DECISIONS_UPDATE_S
         self._finishing = False
         self._speaking = False
         self._transcript = ""
@@ -329,7 +316,7 @@ class SpeechStream(stt.SpeechStream):
                         return
                 except AccelvoiceAPIError as ended:
                     self._close_turn()
-                    if ended.close_code is not None and ended.code in SESSION_ENDED:
+                    if ended.session_ended:
                         logger.info("the session ended (%s); opening a new one", ended.code)
                         continue
                     raise APIStatusError(
@@ -393,25 +380,17 @@ class SpeechStream(stt.SpeechStream):
         await conn.finish_session()
 
     async def _update_decisions(self, conn: RealtimeConnection) -> None:
-        """Send the questions and messages each time they change, once a second at most.
+        """Send the questions and messages each time they change.
 
-        Changes made within the second are sent together, as they stand when
-        it is over.
+        The SDK holds a change back until a second has passed since the last;
+        whatever changed in the meantime goes in the next one, as it then stands.
         """
-        loop = asyncio.get_running_loop()
         while True:
             await self._decisions_changed.wait()
-            wait = self._decisions_sent_at + DECISIONS_UPDATE_S - loop.time()
-            if wait > 0:
-                await asyncio.sleep(wait)
             self._decisions_changed.clear()
-            # Each is sent whole. The API keeps what it already has of the
-            # messages and reads only the new ones.
-            decisions: dict[str, Any] = {"questions": self._opts.questions}
-            if self._opts.messages:
-                decisions["messages"] = self._opts.messages
-            self._decisions_sent_at = loop.time()
-            await conn.update_session({"decisions": decisions})  # type: ignore[typeddict-item]
+            await conn.update_session(
+                {"decisions": {"questions": self._opts.questions, "messages": self._opts.messages}}
+            )
 
     async def _recv(self, conn: RealtimeConnection) -> None:
         async for event in conn.events(timeout_s=EVENT_WAIT_S):
@@ -511,7 +490,7 @@ class SpeechStream(stt.SpeechStream):
             error = event.get("error") or {}
             # A session's natural end arrives again as the exception that ends
             # the receive loop, which is where it is acted on.
-            if error.get("code") not in SESSION_ENDED:
+            if error.get("code") not in SESSION_ENDED_CODES:
                 logger.warning("Accelvoice reported an error: %s", error.get("message") or error)
 
     def _send_transcript(self, kind: stt.SpeechEventType, text: str) -> None:
@@ -560,6 +539,12 @@ class SpeechStream(stt.SpeechStream):
                 recognition_usage=stt.RecognitionUsage(audio_duration=duration),
             )
         )
+
+
+def _checked(messages: list[ContextMessage]) -> list[ContextMessage]:
+    if len(messages) > MAX_MESSAGES:
+        raise ValueError(f"at most {MAX_MESSAGES} messages; pass the conversation's last {MAX_MESSAGES}")
+    return list(messages)
 
 
 def _two_letter(language: str) -> str:

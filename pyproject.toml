@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 authors = [{ name = "Accelvoice", email = "support@accelvoice.io" }]
 dependencies = [
     "livekit-agents>=1.9,<2",
-    "accelvoice>=1.1,<2",
+    "accelvoice>=1.2,<2",
 ]
 keywords = ["livekit", "accelvoice", "voice", "realtime", "speech", "stt", "early-decision"]
 classifiers = [
