@@ -13,6 +13,8 @@ choice (this one uses LiveKit Inference for both):
     python examples/agent.py console
 """
 
+import logging
+
 from livekit.agents import (
     Agent,
     AgentServer,
@@ -25,6 +27,8 @@ from livekit.agents import (
 from livekit.agents.llm import ChatContext, ChatMessage
 
 from livekit.plugins import accelvoice
+
+logger = logging.getLogger("accelvoice-example")
 
 QUESTIONS = [
     {
@@ -68,7 +72,10 @@ async def entrypoint(ctx: JobContext) -> None:
 
     @stt.on("decision_updated")
     def on_decision(reading: accelvoice.DecisionReading) -> None:
-        assistant.intent = reading.selected.get("intent")
+        intent = reading.selected.get("intent")
+        if intent != assistant.intent:
+            logger.info("intent: %s%s", intent, " (final)" if reading.final else "")
+        assistant.intent = intent
 
     session = AgentSession(
         stt=stt,
@@ -77,6 +84,10 @@ async def entrypoint(ctx: JobContext) -> None:
         # Accelvoice decides when the caller has finished speaking, and has
         # already waited out the pause by the time it says so.
         turn_handling=TurnHandlingOptions(turn_detection="stt", endpointing={"min_delay": 0}),
+    )
+    session.on(
+        "user_input_transcribed",
+        lambda ev: ev.is_final and logger.info("caller: %s", ev.transcript),
     )
     await session.start(agent=assistant, room=ctx.room)
 

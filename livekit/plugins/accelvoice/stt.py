@@ -303,6 +303,7 @@ class SpeechStream(stt.SpeechStream):
     async def _run_session(self, client: AccelvoiceClient) -> bool:
         """Run one session. True when the stream is finished, False to open another."""
         conn = await client.connect_realtime(session=session_config(self._opts))
+        logger.debug("connected to Accelvoice", extra={"session_id": conn.session_id})
         send = asyncio.create_task(self._send(conn), name="accelvoice.send")
         recv = asyncio.create_task(self._recv(conn), name="accelvoice.recv")
         reconnect = asyncio.create_task(self._reconnect.wait(), name="accelvoice.reconnect")
