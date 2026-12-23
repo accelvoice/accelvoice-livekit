@@ -13,6 +13,7 @@ choice (this one uses LiveKit Inference for both):
     python examples/agent.py console
 """
 
+import asyncio
 import logging
 
 from livekit.agents import (
@@ -24,7 +25,6 @@ from livekit.agents import (
     cli,
     inference,
 )
-from livekit.agents.llm import ChatContext, ChatMessage
 
 from livekit.plugins import accelvoice
 
@@ -48,18 +48,27 @@ GUIDANCE = {
 }
 
 
+INSTRUCTIONS = "You are a friendly support agent. Keep replies short."
+
+
 class Assistant(Agent):
     def __init__(self) -> None:
-        super().__init__(instructions="You are a friendly support agent. Keep replies short.")
+        super().__init__(instructions=INSTRUCTIONS)
         self.intent: str | None = None
 
-    async def on_user_turn_completed(
-        self, turn_ctx: ChatContext, new_message: ChatMessage
-    ) -> None:
-        # The reading was made while the caller was speaking, so it is here
-        # before the reply is written and costs the reply no time.
-        if guidance := GUIDANCE.get(self.intent or ""):
-            turn_ctx.add_message(role="system", content=guidance)
+    async def follow(self, intent: str | None) -> None:
+        """Steer the reply by what the caller wants, while they are still saying it.
+
+        The instructions change before the turn ends, so a reply LiveKit starts
+        early from the preflight transcript is already written with them.
+        """
+        if intent == self.intent:
+            return
+        self.intent = intent
+        guidance = GUIDANCE.get(intent or "")
+        await self.update_instructions(
+            f"{INSTRUCTIONS} {guidance}" if guidance else INSTRUCTIONS
+        )
 
 
 server = AgentServer()
@@ -74,16 +83,22 @@ async def entrypoint(ctx: JobContext) -> None:
     def on_decision(reading: accelvoice.DecisionReading) -> None:
         intent = reading.selected.get("intent")
         if intent != assistant.intent:
-            logger.info("intent: %s%s", intent, " (final)" if reading.final else "")
-        assistant.intent = intent
+            logger.info("intent: %s", intent)
+            asyncio.create_task(assistant.follow(intent))
 
     session = AgentSession(
         stt=stt,
         llm=inference.LLM("openai/gpt-4.1-mini"),
         tts=inference.TTS("cartesia/sonic-3"),
-        # Accelvoice decides when the caller has finished speaking, and has
-        # already waited out the pause by the time it says so.
-        turn_handling=TurnHandlingOptions(turn_detection="stt", endpointing={"min_delay": 0}),
+        turn_handling=TurnHandlingOptions(
+            # Accelvoice decides when the caller has finished speaking, and has
+            # already waited out the pause by the time it says so.
+            turn_detection="stt",
+            endpointing={"min_delay": 0},
+            # Start the reply, voice included, from the preflight transcript
+            # Accelvoice sends as soon as the caller sounds finished.
+            preemptive_generation={"enabled": True, "preemptive_tts": True},
+        ),
     )
     session.on(
         "user_input_transcribed",
