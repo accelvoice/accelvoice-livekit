@@ -239,15 +239,17 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({conn for conn, _, _ in updates}, {1}, "no new session was opened")
         initial, *live = [session for _, _, session in updates]
         self.assertNotIn("messages", initial["decisions"])
+        # Each update carries only what changed: after the first, the messages alone.
+        self.assertIn("questions", live[0]["decisions"])
+        self.assertTrue(all(u["decisions"].keys() == {"messages"} for u in live[1:]))
         # Only the decisions, and never two within the interval.
         self.assertTrue(all(session.keys() == {"decisions"} for session in live))
         times = [t for _, t, _ in updates[1:]]
         self.assertTrue(all(b - a >= 0.29 for a, b in itertools.pairwise(times)), times)
         self.assertLess(len(live), 8, "changes inside the interval are sent together")
         # The last update carries the conversation as it was last given.
-        last = live[-1]["decisions"]
-        self.assertEqual(last["questions"], moved)
-        self.assertEqual(last["messages"], conversation[2:8])
+        self.assertEqual(live[0]["decisions"]["questions"], moved)
+        self.assertEqual(live[-1]["decisions"]["messages"], conversation[2:8])
 
         with self.assertRaises(ValueError):
             stt.update_options(messages=conversation)

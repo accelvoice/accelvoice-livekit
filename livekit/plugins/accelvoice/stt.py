@@ -289,6 +289,7 @@ class SpeechStream(stt.SpeechStream):
         self._base_url = base_url
         self._reconnect = asyncio.Event()
         self._decisions_changed = asyncio.Event()
+        self._changed: set[str] = set()
         self._finishing = False
         self._speaking = False
         self._transcript = ""
@@ -301,6 +302,7 @@ class SpeechStream(stt.SpeechStream):
         # A session with no questions is one with decisions off, which only a
         # new session can be.
         if changes.keys() <= LIVE_OPTIONS and self._opts.questions:
+            self._changed |= changes.keys()
             self._decisions_changed.set()
         else:
             self._reconnect.set()
@@ -311,6 +313,7 @@ class SpeechStream(stt.SpeechStream):
             while True:
                 self._reconnect.clear()
                 self._decisions_changed.clear()
+                self._changed.clear()
                 try:
                     if await self._run_session(client):
                         return
@@ -380,7 +383,7 @@ class SpeechStream(stt.SpeechStream):
         await conn.finish_session()
 
     async def _update_decisions(self, conn: RealtimeConnection) -> None:
-        """Send the questions and messages each time they change.
+        """Send the questions or the messages each time they change, and only what changed.
 
         The SDK holds a change back until a second has passed since the last;
         whatever changed in the meantime goes in the next one, as it then stands.
@@ -388,9 +391,13 @@ class SpeechStream(stt.SpeechStream):
         while True:
             await self._decisions_changed.wait()
             self._decisions_changed.clear()
-            await conn.update_session(
-                {"decisions": {"questions": self._opts.questions, "messages": self._opts.messages}}
-            )
+            changed, self._changed = self._changed, set()
+            decisions: dict[str, Any] = {}
+            if "questions" in changed:
+                decisions["questions"] = self._opts.questions
+            if "messages" in changed:
+                decisions["messages"] = self._opts.messages
+            await conn.update_session({"decisions": decisions})  # type: ignore[typeddict-item]
 
     async def _recv(self, conn: RealtimeConnection) -> None:
         async for event in conn.events(timeout_s=EVENT_WAIT_S):
