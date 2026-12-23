@@ -73,8 +73,9 @@ async def entrypoint(ctx: JobContext) -> None:
         stt=stt,
         llm=inference.LLM("openai/gpt-4.1-mini"),
         tts=inference.TTS("cartesia/sonic-3"),
-        # Accelvoice decides when the caller has finished speaking.
-        turn_handling=TurnHandlingOptions(turn_detection="stt"),
+        # Accelvoice decides when the caller has finished speaking, and has
+        # already waited out the pause by the time it says so.
+        turn_handling=TurnHandlingOptions(turn_detection="stt", endpointing={"min_delay": 0}),
     )
     await session.start(agent=assistant, room=ctx.room)
 

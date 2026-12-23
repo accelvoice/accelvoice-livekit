@@ -108,7 +108,12 @@ def session_config(opts: STTOptions) -> RealtimeSessionConfig:
         "audio": {
             "input": {
                 "format": {"type": "audio/pcm", "rate": PCM_SAMPLE_RATE},
-                "transcription": {"language": opts.language} if opts.language else {},
+                # Previews are the transcript as it grows. Without them the
+                # words arrive only once the turn has closed.
+                "transcription": {
+                    "previews": True,
+                    **({"language": opts.language} if opts.language else {}),
+                },
                 "turn_detection": turn_detection,
             }
         }
@@ -267,6 +272,8 @@ class SpeechStream(stt.SpeechStream):
         self._finishing = False
         self._speaking = False
         self._transcript = ""
+        self._preview = ""
+        self._finished = False
         self._unreported_s = 0.0
 
     def _update_options(self, changes: dict[str, Any]) -> None:
@@ -349,22 +356,33 @@ class SpeechStream(stt.SpeechStream):
         if kind == "input_audio_buffer.speech_started":
             self._mark_provider_progress()
             self._transcript = ""
+            self._preview = ""
+            self._finished = False
             if not self._speaking:
                 self._speaking = True
                 self._event_ch.send_nowait(
                     stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
                 )
 
+        elif kind == "accelvoice.transcript.updated":
+            self._mark_provider_progress()
+            text = event.get("text") or ""
+            # Each preview is the whole turn so far and replaces the last one.
+            if self._speaking and text.strip() and text != self._preview:
+                self._preview = text
+                self._send_preview()
+
         elif kind == "conversation.item.input_audio_transcription.delta":
+            # The deltas of a turn arrive together as it closes, just ahead of
+            # the completed transcript, so they are kept and not reported.
             self._mark_provider_progress()
             self._transcript += event.get("delta") or ""
-            if self._transcript.strip():
-                self._send_transcript(stt.SpeechEventType.INTERIM_TRANSCRIPT, self._transcript)
 
         elif kind == "conversation.item.input_audio_transcription.completed":
             self._mark_provider_progress()
             text = event.get("transcript") or self._transcript
             self._transcript = ""
+            self._preview = ""
             if text.strip():
                 self._send_transcript(stt.SpeechEventType.FINAL_TRANSCRIPT, text)
             self._close_turn()
@@ -384,6 +402,14 @@ class SpeechStream(stt.SpeechStream):
 
         elif kind == "accelvoice.end_of_turn.updated":
             self._mark_provider_progress()
+            # The API judges the caller finished a little before the turn's
+            # transcript is complete. Saying so now lets the agent start on
+            # its reply; the final transcript confirms or replaces it.
+            finished = event.get("status") == "eot"
+            if self._speaking and finished != self._finished:
+                self._finished = finished
+                if finished and self._is_whole(self._preview):
+                    self._send_preview()
             self._stt.emit(
                 "end_of_turn_updated",
                 EndOfTurnReading(
@@ -427,7 +453,27 @@ class SpeechStream(stt.SpeechStream):
             )
         )
 
+    @staticmethod
+    def _is_whole(preview: str) -> bool:
+        """A preview that stops mid-word ends in a hyphen."""
+        return bool(preview.strip()) and not preview.rstrip().endswith("-")
+
+    def _send_preview(self) -> None:
+        """Report the transcript so far: as a preflight once the caller sounds finished.
+
+        A preview that stops mid-word is never a preflight, since a reply
+        should not be started on half a word.
+        """
+        preflight = self._finished and self._is_whole(self._preview)
+        self._send_transcript(
+            stt.SpeechEventType.PREFLIGHT_TRANSCRIPT
+            if preflight
+            else stt.SpeechEventType.INTERIM_TRANSCRIPT,
+            self._preview,
+        )
+
     def _close_turn(self) -> None:
+        self._finished = False
         if self._speaking:
             self._speaking = False
             self._event_ch.send_nowait(stt.SpeechEvent(type=stt.SpeechEventType.END_OF_SPEECH))

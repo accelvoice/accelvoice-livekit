@@ -26,13 +26,21 @@ from livekit.plugins import accelvoice
 
 session = AgentSession(
     stt=accelvoice.STT(),
-    # let Accelvoice decide when the caller has finished speaking
-    turn_handling=TurnHandlingOptions(turn_detection="stt"),
+    turn_handling=TurnHandlingOptions(
+        # let Accelvoice decide when the caller has finished speaking
+        turn_detection="stt",
+        # it has already waited out the pause, so do not wait again
+        endpointing={"min_delay": 0},
+    ),
     # ... llm, tts, etc.
 )
 ```
 
 That is all a transcript and turn detection need.
+
+The plugin also reports a preflight transcript as soon as the caller sounds
+finished, a little before the final one. With LiveKit's preemptive generation
+on, the reply is started from it.
 
 ## Decisions
 

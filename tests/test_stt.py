@@ -61,10 +61,15 @@ def make_app() -> web.Application:
                         {"type": "input_audio_buffer.speech_started", "item_id": "item_1"},
                         {"type": "accelvoice.decision.updated", "status": "ready", "item_id": "item_1",
                          "results": [{"id": "refund", "selected_option_id": "yes", "options": []}]},
-                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "I want "},
-                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "my money back"},
+                        {"type": "accelvoice.transcript.updated", "status": "provisional", "text": "I want"},
+                        {"type": "accelvoice.transcript.updated", "status": "provisional",
+                         "text": "I want my mon-"},
                         {"type": "accelvoice.end_of_turn.updated", "status": "eot",
                          "probability": 0.9, "threshold": 0.6},
+                        {"type": "accelvoice.transcript.updated", "status": "provisional",
+                         "text": "I want my money back"},
+                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "I want "},
+                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "my money back."},
                         {"type": "conversation.item.input_audio_transcription.completed",
                          "transcript": "I want my money back."},
                     ):
@@ -112,10 +117,13 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
 
         kinds = [ev.type for ev in events if ev.type != lkstt.SpeechEventType.RECOGNITION_USAGE]
         T = lkstt.SpeechEventType
+        # The caller sounds finished while the preview stops mid-word, so that
+        # preview stays an interim; the next whole one is the preflight.
         self.assertEqual(kinds, [T.START_OF_SPEECH, T.INTERIM_TRANSCRIPT, T.INTERIM_TRANSCRIPT,
+                                 T.PREFLIGHT_TRANSCRIPT,
                                  T.FINAL_TRANSCRIPT, T.END_OF_SPEECH])
         texts = [ev.alternatives[0].text for ev in events if ev.alternatives]
-        self.assertEqual(texts, ["I want ", "I want my money back", "I want my money back."])
+        self.assertEqual(texts, ["I want", "I want my mon-", "I want my money back", "I want my money back."])
 
         # What no STT slot carries comes out of the STT itself.
         self.assertEqual([d.selected for d in decisions], [{"refund": "yes"}])
@@ -135,13 +143,13 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_session_names_each_feature_it_asks_for(self) -> None:
         plain = session_config(STTOptions())
         self.assertEqual(plain["audio"]["input"]["format"], {"type": "audio/pcm", "rate": 24000})
-        self.assertEqual(plain["audio"]["input"]["transcription"], {})
+        self.assertEqual(plain["audio"]["input"]["transcription"], {"previews": True})
         self.assertEqual(plain["audio"]["input"]["turn_detection"], {"type": "semantic_vad"})
         self.assertNotIn("decisions", plain)
 
         full = session_config(STTOptions(questions=QUESTIONS, language="fr", eagerness="high",
                                          window_ms=5000, updates_interval_ms=500, reset_each_turn=False))
-        self.assertEqual(full["audio"]["input"]["transcription"], {"language": "fr"})
+        self.assertEqual(full["audio"]["input"]["transcription"], {"previews": True, "language": "fr"})
         self.assertEqual(full["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "high"})
         self.assertEqual(full["decisions"], {"questions": QUESTIONS, "reset_each_turn": False,
                                              "window_ms": 5000, "interval_ms": 500})
@@ -202,7 +210,8 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sessions), 2)
         self.assertNotIn("decisions", sessions[0])
         self.assertEqual(sessions[1]["decisions"]["questions"], QUESTIONS)
-        self.assertEqual(sessions[1]["audio"]["input"]["transcription"], {"language": "en"})
+        self.assertEqual(sessions[1]["audio"]["input"]["transcription"],
+                         {"previews": True, "language": "en"})
 
 
 if __name__ == "__main__":
