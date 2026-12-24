@@ -12,6 +12,8 @@ Audio goes to the API at 16 kHz instead of 24 kHz: the model listens at
 Each transcript's `language` is the one the API transcribed in: the one set,
 or the one it detected, rather than only the one set.
 
+Asks the API for interim results by their new name, `interim_results`.
+
 ## 0.1.0
 
 First version: `accelvoice.STT` for LiveKit Agents, with transcripts, turn

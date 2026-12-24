@@ -123,8 +123,8 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
 
         kinds = [ev.type for ev in events if ev.type != lkstt.SpeechEventType.RECOGNITION_USAGE]
         T = lkstt.SpeechEventType
-        # The caller sounds finished while the preview stops mid-word, so that
-        # preview stays an interim; the next whole one is the preflight.
+        # The caller sounds finished while the interim transcript stops
+        # mid-word, so it stays an interim; the next whole one is the preflight.
         self.assertEqual(kinds, [T.START_OF_SPEECH, T.INTERIM_TRANSCRIPT, T.INTERIM_TRANSCRIPT,
                                  T.PREFLIGHT_TRANSCRIPT,
                                  T.FINAL_TRANSCRIPT, T.END_OF_SPEECH])
@@ -153,13 +153,13 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_session_names_each_feature_it_asks_for(self) -> None:
         plain = session_config(STTOptions())
         self.assertEqual(plain["audio"]["input"]["format"], {"type": "audio/pcm", "rate": 16000})
-        self.assertEqual(plain["audio"]["input"]["transcription"], {"previews": True})
+        self.assertEqual(plain["audio"]["input"]["transcription"], {"interim_results": True})
         self.assertEqual(plain["audio"]["input"]["turn_detection"], {"type": "semantic_vad"})
         self.assertNotIn("decisions", plain)
 
         full = session_config(STTOptions(questions=QUESTIONS, language="fr", eagerness="high",
                                          window_ms=5000, updates_interval_ms=500, reset_each_turn=False))
-        self.assertEqual(full["audio"]["input"]["transcription"], {"previews": True, "language": "fr"})
+        self.assertEqual(full["audio"]["input"]["transcription"], {"interim_results": True, "language": "fr"})
         self.assertEqual(full["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "high"})
         self.assertEqual(full["decisions"], {"questions": QUESTIONS, "reset_each_turn": False,
                                              "window_ms": 5000, "interval_ms": 500})
@@ -221,7 +221,7 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("decisions", sessions[0])
         self.assertEqual(sessions[1]["decisions"]["questions"], QUESTIONS)
         self.assertEqual(sessions[1]["audio"]["input"]["transcription"],
-                         {"previews": True, "language": "en"})
+                         {"interim_results": True, "language": "en"})
 
     async def test_questions_and_messages_change_in_place_once_a_second_at_most(self) -> None:
         stt = accelvoice.STT(questions=QUESTIONS, api_key="av_live_test", base_url=self.base_url)

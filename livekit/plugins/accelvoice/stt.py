@@ -113,10 +113,10 @@ def session_config(opts: STTOptions) -> RealtimeSessionConfig:
         "audio": {
             "input": {
                 "format": {"type": "audio/pcm", "rate": SAMPLE_RATE},
-                # Previews are the transcript as it grows. Without them the
-                # words arrive only once the turn has closed.
+                # Interim results are the transcript as it grows. Without them
+                # the words arrive only once the turn has closed.
                 "transcription": {
-                    "previews": True,
+                    "interim_results": True,
                     **({"language": opts.language} if opts.language else {}),
                 },
                 "turn_detection": turn_detection,
@@ -296,7 +296,7 @@ class SpeechStream(stt.SpeechStream):
         self._finishing = False
         self._speaking = False
         self._transcript = ""
-        self._preview = ""
+        self._interim = ""
         self._language = ""
         self._finished = False
         self._unreported_s = 0.0
@@ -413,7 +413,7 @@ class SpeechStream(stt.SpeechStream):
         if kind == "input_audio_buffer.speech_started":
             self._mark_provider_progress()
             self._transcript = ""
-            self._preview = ""
+            self._interim = ""
             self._finished = False
             if not self._speaking:
                 self._speaking = True
@@ -428,13 +428,13 @@ class SpeechStream(stt.SpeechStream):
         elif kind == "accelvoice.transcript.updated":
             self._mark_provider_progress()
             text = event.get("text") or ""
-            # Each preview is the whole turn so far and replaces the last one.
-            if self._speaking and text.strip() and text != self._preview:
-                self._preview = text
+            # Each interim transcript is the whole turn so far and replaces the last one.
+            if self._speaking and text.strip() and text != self._interim:
+                self._interim = text
                 # The language the API transcribes in: the one asked for, or
                 # the one it detected, which can change as the caller goes on.
                 self._language = event.get("language") or ""
-                self._send_preview()
+                self._send_interim()
 
         elif kind == "conversation.item.input_audio_transcription.delta":
             # The deltas of a turn arrive together as it closes, just ahead of
@@ -446,7 +446,7 @@ class SpeechStream(stt.SpeechStream):
             self._mark_provider_progress()
             text = event.get("transcript") or self._transcript
             self._transcript = ""
-            self._preview = ""
+            self._interim = ""
             if text.strip():
                 self._send_transcript(
                     stt.SpeechEventType.FINAL_TRANSCRIPT, text, event.get("language") or ""
@@ -474,8 +474,8 @@ class SpeechStream(stt.SpeechStream):
             finished = event.get("status") == "eot"
             if self._speaking and finished != self._finished:
                 self._finished = finished
-                if finished and self._is_whole(self._preview):
-                    self._send_preview()
+                if finished and self._is_whole(self._interim):
+                    self._send_interim()
             self._stt.emit(
                 "end_of_turn_updated",
                 EndOfTurnReading(
@@ -518,22 +518,22 @@ class SpeechStream(stt.SpeechStream):
         )
 
     @staticmethod
-    def _is_whole(preview: str) -> bool:
-        """A preview that stops mid-word ends in a hyphen."""
-        return bool(preview.strip()) and not preview.rstrip().endswith("-")
+    def _is_whole(interim: str) -> bool:
+        """An interim that stops mid-word ends in a hyphen."""
+        return bool(interim.strip()) and not interim.rstrip().endswith("-")
 
-    def _send_preview(self) -> None:
+    def _send_interim(self) -> None:
         """Report the transcript so far: as a preflight once the caller sounds finished.
 
-        A preview that stops mid-word is never a preflight, since a reply
+        An interim that stops mid-word is never a preflight, since a reply
         should not be started on half a word.
         """
-        preflight = self._finished and self._is_whole(self._preview)
+        preflight = self._finished and self._is_whole(self._interim)
         self._send_transcript(
             stt.SpeechEventType.PREFLIGHT_TRANSCRIPT
             if preflight
             else stt.SpeechEventType.INTERIM_TRANSCRIPT,
-            self._preview,
+            self._interim,
             self._language,
         )
 
