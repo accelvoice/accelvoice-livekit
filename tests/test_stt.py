@@ -65,17 +65,19 @@ def make_app() -> web.Application:
                         {"type": "input_audio_buffer.speech_started", "item_id": "item_1"},
                         {"type": "accelvoice.decision.updated", "status": "ready", "item_id": "item_1",
                          "results": [{"id": "refund", "selected_option_id": "yes", "options": []}]},
-                        {"type": "accelvoice.transcript.updated", "status": "provisional", "text": "I want"},
+                        {"type": "accelvoice.transcript.updated", "status": "provisional", "text": "I want",
+                         "language": "en", "language_confidence": 0.6},
                         {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my mon-"},
+                         "text": "I want my mon-", "language": "en", "language_confidence": 0.7},
                         {"type": "accelvoice.end_of_turn.updated", "status": "eot",
                          "probability": 0.9, "threshold": 0.6},
                         {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my money back"},
+                         "text": "I want my money back", "language": "fr", "language_confidence": 0.8},
                         {"type": "conversation.item.input_audio_transcription.delta", "delta": "I want "},
                         {"type": "conversation.item.input_audio_transcription.delta", "delta": "my money back."},
                         {"type": "conversation.item.input_audio_transcription.completed",
-                         "transcript": "I want my money back."},
+                         "transcript": "I want my money back.", "language": "fr",
+                         "language_confidence": 0.9},
                     ):
                         await ws.send_json(out)
             elif kind == "accelvoice.session.finish":
@@ -128,6 +130,10 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
                                  T.FINAL_TRANSCRIPT, T.END_OF_SPEECH])
         texts = [ev.alternatives[0].text for ev in events if ev.alternatives]
         self.assertEqual(texts, ["I want", "I want my mon-", "I want my money back", "I want my money back."])
+        # Each transcript is in the language the API says it transcribed in,
+        # which in auto mode can change as the caller goes on.
+        languages = [ev.alternatives[0].language for ev in events if ev.alternatives]
+        self.assertEqual(languages, ["en", "en", "fr", "fr"])
 
         # What no STT slot carries comes out of the STT itself.
         self.assertEqual([d.selected for d in decisions], [{"refund": "yes"}])

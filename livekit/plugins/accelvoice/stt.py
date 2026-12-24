@@ -296,6 +296,7 @@ class SpeechStream(stt.SpeechStream):
         self._speaking = False
         self._transcript = ""
         self._preview = ""
+        self._language = ""
         self._finished = False
         self._unreported_s = 0.0
 
@@ -429,6 +430,9 @@ class SpeechStream(stt.SpeechStream):
             # Each preview is the whole turn so far and replaces the last one.
             if self._speaking and text.strip() and text != self._preview:
                 self._preview = text
+                # The language the API transcribes in: the one asked for, or
+                # the one it detected, which can change as the caller goes on.
+                self._language = event.get("language") or ""
                 self._send_preview()
 
         elif kind == "conversation.item.input_audio_transcription.delta":
@@ -443,7 +447,9 @@ class SpeechStream(stt.SpeechStream):
             self._transcript = ""
             self._preview = ""
             if text.strip():
-                self._send_transcript(stt.SpeechEventType.FINAL_TRANSCRIPT, text)
+                self._send_transcript(
+                    stt.SpeechEventType.FINAL_TRANSCRIPT, text, event.get("language") or ""
+                )
             self._close_turn()
             self._report_usage()
 
@@ -502,13 +508,11 @@ class SpeechStream(stt.SpeechStream):
             if error.get("code") not in SESSION_ENDED_CODES:
                 logger.warning("Accelvoice reported an error: %s", error.get("message") or error)
 
-    def _send_transcript(self, kind: stt.SpeechEventType, text: str) -> None:
+    def _send_transcript(self, kind: stt.SpeechEventType, text: str, language: str) -> None:
         self._event_ch.send_nowait(
             stt.SpeechEvent(
                 type=kind,
-                alternatives=[
-                    stt.SpeechData(language=LanguageCode(self._opts.language or ""), text=text)
-                ],
+                alternatives=[stt.SpeechData(language=LanguageCode(language), text=text)],
             )
         )
 
@@ -529,6 +533,7 @@ class SpeechStream(stt.SpeechStream):
             if preflight
             else stt.SpeechEventType.INTERIM_TRANSCRIPT,
             self._preview,
+            self._language,
         )
 
     def _close_turn(self) -> None:
