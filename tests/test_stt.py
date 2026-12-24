@@ -66,18 +66,17 @@ def make_app() -> web.Application:
                         {"type": "accelvoice.decision.updated", "status": "ready", "item_id": "item_1",
                          "results": [{"id": "refund", "selected_option_id": "yes", "options": []}]},
                         {"type": "accelvoice.transcript.updated", "status": "provisional", "text": "I want",
-                         "language": "en", "language_confidence": 0.6},
+                         "language": "en"},
                         {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my mon-", "language": "en", "language_confidence": 0.7},
+                         "text": "I want my mon-", "language": "en"},
                         {"type": "accelvoice.end_of_turn.updated", "status": "eot",
                          "probability": 0.9, "threshold": 0.6},
                         {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my money back", "language": "fr", "language_confidence": 0.8},
+                         "text": "I want my money back", "language": "fr"},
                         {"type": "conversation.item.input_audio_transcription.delta", "delta": "I want "},
                         {"type": "conversation.item.input_audio_transcription.delta", "delta": "my money back."},
                         {"type": "conversation.item.input_audio_transcription.completed",
-                         "transcript": "I want my money back.", "language": "fr",
-                         "language_confidence": 0.9},
+                         "transcript": "I want my money back.", "language": "fr"},
                     ):
                         await ws.send_json(out)
             elif kind == "accelvoice.session.finish":
