@@ -88,7 +88,7 @@ def make_app() -> web.Application:
     return app
 
 
-def frame(rate: int = 24000, ms: int = 20) -> rtc.AudioFrame:
+def frame(rate: int = 16000, ms: int = 20) -> rtc.AudioFrame:
     samples = rate * ms // 1000
     return rtc.AudioFrame(b"\x10\x00" * samples, rate, 1, samples)
 
@@ -103,7 +103,7 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.server.close()
 
-    async def run_stream(self, stt: accelvoice.STT, *, rate: int = 24000, frames: int = 5):
+    async def run_stream(self, stt: accelvoice.STT, *, rate: int = 16000, frames: int = 5):
         stream = stt.stream(conn_options=NO_RETRY)
         for _ in range(frames):
             stream.push_frame(frame(rate))
@@ -141,12 +141,12 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         stt = accelvoice.STT(api_key="av_live_test", base_url=self.base_url)
         await self.run_stream(stt, rate=48000, frames=10)
         sent = self.app["state"]["audio_bytes"]
-        # 200 ms at 24 kHz mono PCM16 is 9600 bytes, give or take the resampler's edges.
-        self.assertAlmostEqual(sent, 9600, delta=600)
+        # 200 ms at 16 kHz mono PCM16 is 6400 bytes, give or take the resampler's edges.
+        self.assertAlmostEqual(sent, 6400, delta=400)
 
     async def test_a_session_names_each_feature_it_asks_for(self) -> None:
         plain = session_config(STTOptions())
-        self.assertEqual(plain["audio"]["input"]["format"], {"type": "audio/pcm", "rate": 24000})
+        self.assertEqual(plain["audio"]["input"]["format"], {"type": "audio/pcm", "rate": 16000})
         self.assertEqual(plain["audio"]["input"]["transcription"], {"previews": True})
         self.assertEqual(plain["audio"]["input"]["turn_detection"], {"type": "semantic_vad"})
         self.assertNotIn("decisions", plain)

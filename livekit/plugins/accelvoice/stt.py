@@ -26,7 +26,7 @@ from livekit.agents import (
 from livekit.agents.types import NOT_GIVEN, NotGivenOr
 from livekit.agents.utils import is_given
 
-from accelvoice import PCM_BYTES_PER_SECOND, PCM_SAMPLE_RATE, AccelvoiceClient
+from accelvoice import AccelvoiceClient
 from accelvoice import APIError as AccelvoiceAPIError
 from accelvoice.errors import SESSION_ENDED_CODES
 from accelvoice.realtime import RealtimeConnection
@@ -47,6 +47,9 @@ EVENT_WAIT_S = 24 * 3600.0
 MAX_MESSAGES = 6
 # What an open session takes in place. Anything else is fixed when it opens.
 LIVE_OPTIONS = frozenset({"questions", "messages"})
+# The rate audio goes to the API at. The model listens at 16 kHz, so audio
+# sent at it is read as it is, with no second resample behind the room's.
+SAMPLE_RATE = 16000
 
 
 @dataclass
@@ -109,7 +112,7 @@ def session_config(opts: STTOptions) -> RealtimeSessionConfig:
     session: dict[str, Any] = {
         "audio": {
             "input": {
-                "format": {"type": "audio/pcm", "rate": PCM_SAMPLE_RATE},
+                "format": {"type": "audio/pcm", "rate": SAMPLE_RATE},
                 # Previews are the transcript as it grows. Without them the
                 # words arrive only once the turn has closed.
                 "transcription": {
@@ -281,9 +284,8 @@ class SpeechStream(stt.SpeechStream):
         api_key: str | None,
         base_url: str | None,
     ) -> None:
-        # The realtime interface takes 24 kHz only; the base class resamples
-        # whatever the room delivers.
-        super().__init__(stt=stt, conn_options=conn_options, sample_rate=PCM_SAMPLE_RATE)
+        # The base class resamples whatever the room delivers.
+        super().__init__(stt=stt, conn_options=conn_options, sample_rate=SAMPLE_RATE)
         self._opts = opts
         self._api_key = api_key
         self._base_url = base_url
@@ -377,7 +379,7 @@ class SpeechStream(stt.SpeechStream):
             # API closes the turn itself, so there is nothing to forward.
             if isinstance(data, rtc.AudioFrame):
                 pcm = data.data.tobytes()
-                self._unreported_s += len(pcm) / PCM_BYTES_PER_SECOND
+                self._unreported_s += len(pcm) / (SAMPLE_RATE * 2)
                 await conn.append_audio(pcm)
         self._finishing = True
         await conn.finish_session()

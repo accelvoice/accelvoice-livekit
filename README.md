@@ -117,8 +117,8 @@ has finished, as an `EndOfTurnReading` with `status`, `probability` and
 and messages change in place; any other option moves an open stream to a new
 session.
 
-Audio goes to the API at 24 kHz; the plugin resamples whatever the room
-delivers.
+Audio goes to the API at 16 kHz, the rate the model listens at; the plugin
+resamples whatever the room delivers.
 
 ## Licence
 
