@@ -106,7 +106,7 @@ has finished, as an `EndOfTurnReading` with `status`, `probability` and
 |---|---|
 | `questions` | The questions to decide. Leave out for transcription and turns alone. |
 | `messages` | The conversation so far, up to six turns. See above. |
-| `language` | Two-letter language to transcribe. Detected when left out; each transcript carries the language it was transcribed in. |
+| `language` | Two-letter language to transcribe, or `"auto"` to detect it, the same as leaving it out. Each transcript carries the language it was transcribed in. |
 | `eagerness` | `"high"` closes a turn soonest, `"low"` waits longest. |
 | `window_ms` | How much recent audio each decision reading considers. |
 | `updates_interval_ms` | How often a decision reading is reported. |

@@ -162,7 +162,8 @@ class STT(stt.STT[EventTypes]):
                 with the questions so that a short answer is understood as an
                 answer to something. Never sent unless given here or with
                 :meth:`update_options`.
-            language: The two-letter language to transcribe. Detected when None.
+            language: The two-letter language to transcribe, or ``"auto"`` to
+                detect it, the same as None.
             eagerness: How sure the API must be that the caller has finished
                 before a pause closes the turn. ``"high"`` closes soonest,
                 ``"low"`` waits longest. None leaves it to the API.
