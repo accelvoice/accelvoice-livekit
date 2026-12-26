@@ -15,6 +15,11 @@ import weakref
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
+from accelvoice import AccelvoiceClient, APIError as AccelvoiceAPIError
+from accelvoice.errors import SESSION_ENDED_CODES
+from accelvoice.realtime import RealtimeConnection
+from accelvoice.types import ContextMessage, RealtimeSessionConfig
+from livekit import rtc
 from livekit.agents import (
     DEFAULT_API_CONNECT_OPTIONS,
     APIConnectionError,
@@ -25,13 +30,6 @@ from livekit.agents import (
 )
 from livekit.agents.types import NOT_GIVEN, NotGivenOr
 from livekit.agents.utils import is_given
-
-from accelvoice import AccelvoiceClient
-from accelvoice import APIError as AccelvoiceAPIError
-from accelvoice.errors import SESSION_ENDED_CODES
-from accelvoice.realtime import RealtimeConnection
-from accelvoice.types import ContextMessage, RealtimeSessionConfig
-from livekit import rtc
 
 from .log import logger
 
@@ -342,9 +340,7 @@ class SpeechStream(stt.SpeechStream):
         reconnect = asyncio.create_task(self._reconnect.wait(), name="accelvoice.reconnect")
         update = asyncio.create_task(self._update_decisions(conn), name="accelvoice.update")
         try:
-            await asyncio.wait(
-                {send, recv, reconnect, update}, return_when=asyncio.FIRST_COMPLETED
-            )
+            await asyncio.wait({send, recv, reconnect, update}, return_when=asyncio.FIRST_COMPLETED)
             if update.done():
                 # Raises why the update could not be sent; it never ends otherwise.
                 update.result()
@@ -558,7 +554,9 @@ class SpeechStream(stt.SpeechStream):
 
 def _checked(messages: list[ContextMessage]) -> list[ContextMessage]:
     if len(messages) > MAX_MESSAGES:
-        raise ValueError(f"at most {MAX_MESSAGES} messages; pass the conversation's last {MAX_MESSAGES}")
+        raise ValueError(
+            f"at most {MAX_MESSAGES} messages; pass the conversation's last {MAX_MESSAGES}"
+        )
     return list(messages)
 
 

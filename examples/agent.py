@@ -25,7 +25,6 @@ from livekit.agents import (
     cli,
     inference,
 )
-
 from livekit.plugins import accelvoice
 
 logger = logging.getLogger("accelvoice-example")
@@ -66,9 +65,7 @@ class Assistant(Agent):
             return
         self.intent = intent
         guidance = GUIDANCE.get(intent or "")
-        await self.update_instructions(
-            f"{INSTRUCTIONS} {guidance}" if guidance else INSTRUCTIONS
-        )
+        await self.update_instructions(f"{INSTRUCTIONS} {guidance}" if guidance else INSTRUCTIONS)
 
 
 server = AgentServer()
@@ -78,13 +75,17 @@ server = AgentServer()
 async def entrypoint(ctx: JobContext) -> None:
     assistant = Assistant()
     stt = accelvoice.STT(questions=QUESTIONS)
+    # The event loop holds a task only weakly, so a running one is kept here.
+    steering: set[asyncio.Task[None]] = set()
 
     @stt.on("decision_updated")
     def on_decision(reading: accelvoice.DecisionReading) -> None:
         intent = reading.selected.get("intent")
         if intent != assistant.intent:
             logger.info("intent: %s", intent)
-            asyncio.create_task(assistant.follow(intent))
+            task = asyncio.create_task(assistant.follow(intent))
+            steering.add(task)
+            task.add_done_callback(steering.discard)
 
     session = AgentSession(
         stt=stt,

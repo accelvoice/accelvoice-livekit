@@ -63,6 +63,7 @@ stt = accelvoice.STT(
     ],
 )
 
+
 @stt.on("decision_updated")
 def on_decision(reading: accelvoice.DecisionReading) -> None:
     print(reading.selected)  # {"refund": "yes"}

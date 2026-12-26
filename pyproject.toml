@@ -44,3 +44,16 @@ packages = ["livekit"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/livekit", "/README.md", "/LICENSE", "/NOTICE", "/CHANGELOG.md"]
+
+# The rules of the livekit/agents repository, so this package passes its checks unchanged.
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "RUF006", "RUF018"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["livekit"]

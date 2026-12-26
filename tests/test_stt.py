@@ -1,4 +1,5 @@
 """The plugin against a local server that speaks the realtime protocol."""
+
 from __future__ import annotations
 
 import asyncio
@@ -11,15 +12,19 @@ from unittest import mock
 import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from livekit.agents import APIConnectOptions, APIStatusError
-from livekit.agents import stt as lkstt
 
 from livekit import rtc
+from livekit.agents import APIConnectOptions, APIStatusError, stt as lkstt
 from livekit.plugins import accelvoice
 from livekit.plugins.accelvoice.stt import STTOptions, session_config
 
-QUESTIONS = [{"id": "refund", "question": "Is the caller requesting a refund?",
-              "options": [{"id": "yes", "text": "Yes"}, {"id": "no", "text": "No"}]}]
+QUESTIONS = [
+    {
+        "id": "refund",
+        "question": "Is the caller requesting a refund?",
+        "options": [{"id": "yes", "text": "Yes"}, {"id": "no", "text": "No"}],
+    }
+]
 NO_RETRY = APIConnectOptions(max_retry=0)
 
 
@@ -31,10 +36,13 @@ def make_app() -> web.Application:
     async def realtime(request: web.Request) -> web.WebSocketResponse:
         auth = request.headers.get("Authorization")
         if auth == "Bearer av_live_spent":
-            raise web.HTTPTooManyRequests(headers={
-                "X-Accelvoice-Error-Code": "quota_exceeded",
-                "X-Accelvoice-Error-Message": "Your audio credits are used up.",
-                "X-Request-ID": "req_spent"})
+            raise web.HTTPTooManyRequests(
+                headers={
+                    "X-Accelvoice-Error-Code": "quota_exceeded",
+                    "X-Accelvoice-Error-Message": "Your audio credits are used up.",
+                    "X-Request-ID": "req_spent",
+                }
+            )
         state["connections"] += 1
         first = state["connections"] == 1
         ws = web.WebSocketResponse(protocols=("realtime",))
@@ -54,29 +62,68 @@ def make_app() -> web.Application:
                 state["audio_bytes"] += len(ev["audio"]) * 3 // 4
                 if auth == "Bearer av_live_idle" and first:
                     # A session the API ends on its own: the error, then the close.
-                    await ws.send_json({"type": "error", "error": {
-                        "code": "input_idle_timeout", "status": 408, "retryable": False,
-                        "message": "No audio arrived."}})
+                    await ws.send_json(
+                        {
+                            "type": "error",
+                            "error": {
+                                "code": "input_idle_timeout",
+                                "status": 408,
+                                "retryable": False,
+                                "message": "No audio arrived.",
+                            },
+                        }
+                    )
                     await ws.close(code=4408)
                     break
                 if not spoke:
                     spoke = True
                     for out in (
                         {"type": "input_audio_buffer.speech_started", "item_id": "item_1"},
-                        {"type": "accelvoice.decision.updated", "status": "ready", "item_id": "item_1",
-                         "results": [{"id": "refund", "selected_option_id": "yes", "options": []}]},
-                        {"type": "accelvoice.transcript.updated", "status": "provisional", "text": "I want",
-                         "language": "en"},
-                        {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my mon-", "language": "en"},
-                        {"type": "accelvoice.end_of_turn.updated", "status": "eot",
-                         "probability": 0.9, "threshold": 0.6},
-                        {"type": "accelvoice.transcript.updated", "status": "provisional",
-                         "text": "I want my money back", "language": "fr"},
-                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "I want "},
-                        {"type": "conversation.item.input_audio_transcription.delta", "delta": "my money back."},
-                        {"type": "conversation.item.input_audio_transcription.completed",
-                         "transcript": "I want my money back.", "language": "fr"},
+                        {
+                            "type": "accelvoice.decision.updated",
+                            "status": "ready",
+                            "item_id": "item_1",
+                            "results": [
+                                {"id": "refund", "selected_option_id": "yes", "options": []}
+                            ],
+                        },
+                        {
+                            "type": "accelvoice.transcript.updated",
+                            "status": "provisional",
+                            "text": "I want",
+                            "language": "en",
+                        },
+                        {
+                            "type": "accelvoice.transcript.updated",
+                            "status": "provisional",
+                            "text": "I want my mon-",
+                            "language": "en",
+                        },
+                        {
+                            "type": "accelvoice.end_of_turn.updated",
+                            "status": "eot",
+                            "probability": 0.9,
+                            "threshold": 0.6,
+                        },
+                        {
+                            "type": "accelvoice.transcript.updated",
+                            "status": "provisional",
+                            "text": "I want my money back",
+                            "language": "fr",
+                        },
+                        {
+                            "type": "conversation.item.input_audio_transcription.delta",
+                            "delta": "I want ",
+                        },
+                        {
+                            "type": "conversation.item.input_audio_transcription.delta",
+                            "delta": "my money back.",
+                        },
+                        {
+                            "type": "conversation.item.input_audio_transcription.completed",
+                            "transcript": "I want my money back.",
+                            "language": "fr",
+                        },
                     ):
                         await ws.send_json(out)
             elif kind == "accelvoice.session.finish":
@@ -124,11 +171,21 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         T = lkstt.SpeechEventType
         # The caller sounds finished while the interim transcript stops
         # mid-word, so it stays an interim; the next whole one is the preflight.
-        self.assertEqual(kinds, [T.START_OF_SPEECH, T.INTERIM_TRANSCRIPT, T.INTERIM_TRANSCRIPT,
-                                 T.PREFLIGHT_TRANSCRIPT,
-                                 T.FINAL_TRANSCRIPT, T.END_OF_SPEECH])
+        self.assertEqual(
+            kinds,
+            [
+                T.START_OF_SPEECH,
+                T.INTERIM_TRANSCRIPT,
+                T.INTERIM_TRANSCRIPT,
+                T.PREFLIGHT_TRANSCRIPT,
+                T.FINAL_TRANSCRIPT,
+                T.END_OF_SPEECH,
+            ],
+        )
         texts = [ev.alternatives[0].text for ev in events if ev.alternatives]
-        self.assertEqual(texts, ["I want", "I want my mon-", "I want my money back", "I want my money back."])
+        self.assertEqual(
+            texts, ["I want", "I want my mon-", "I want my money back", "I want my money back."]
+        )
         # Each transcript is in the language the API says it transcribed in,
         # which in auto mode can change as the caller goes on.
         languages = [ev.alternatives[0].language for ev in events if ev.alternatives]
@@ -136,7 +193,9 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
 
         # What no STT slot carries comes out of the STT itself.
         self.assertEqual([d.selected for d in decisions], [{"refund": "yes"}])
-        self.assertEqual([(t.status, t.probability, t.threshold) for t in turns], [("eot", 0.9, 0.6)])
+        self.assertEqual(
+            [(t.status, t.probability, t.threshold) for t in turns], [("eot", 0.9, 0.6)]
+        )
 
         # Every second of audio sent is reported as used, once.
         used = sum(ev.recognition_usage.audio_duration for ev in events if ev.recognition_usage)
@@ -156,18 +215,38 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plain["audio"]["input"]["turn_detection"], {"type": "semantic_vad"})
         self.assertNotIn("decisions", plain)
 
-        full = session_config(STTOptions(questions=QUESTIONS, language="fr", eagerness="high",
-                                         window_ms=5000, updates_interval_ms=500, reset_each_turn=False))
-        self.assertEqual(full["audio"]["input"]["transcription"], {"interim_results": True, "language": "fr"})
-        self.assertEqual(full["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "high"})
-        self.assertEqual(full["decisions"], {"questions": QUESTIONS, "reset_each_turn": False,
-                                             "window_ms": 5000, "interval_ms": 500})
+        full = session_config(
+            STTOptions(
+                questions=QUESTIONS,
+                language="fr",
+                eagerness="high",
+                window_ms=5000,
+                updates_interval_ms=500,
+                reset_each_turn=False,
+            )
+        )
+        self.assertEqual(
+            full["audio"]["input"]["transcription"], {"interim_results": True, "language": "fr"}
+        )
+        self.assertEqual(
+            full["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "high"}
+        )
+        self.assertEqual(
+            full["decisions"],
+            {
+                "questions": QUESTIONS,
+                "reset_each_turn": False,
+                "window_ms": 5000,
+                "interval_ms": 500,
+            },
+        )
 
         # And it is what reaches the API.
         stt = accelvoice.STT(questions=QUESTIONS, api_key="av_live_test", base_url=self.base_url)
         await self.run_stream(stt)
-        self.assertEqual(self.app["state"]["sessions"],
-                         [session_config(STTOptions(questions=QUESTIONS))])
+        self.assertEqual(
+            self.app["state"]["sessions"], [session_config(STTOptions(questions=QUESTIONS))]
+        )
 
     async def test_a_session_the_api_ends_is_followed_by_a_new_one(self) -> None:
         stt = accelvoice.STT(api_key="av_live_idle", base_url=self.base_url)
@@ -198,8 +277,9 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
             async for _ in stream:
                 pass
         refused = ctx.exception
-        self.assertEqual((refused.status_code, refused.retryable, refused.request_id),
-                         (429, False, "req_spent"))
+        self.assertEqual(
+            (refused.status_code, refused.retryable, refused.request_id), (429, False, "req_spent")
+        )
         self.assertIn("quota_exceeded: Your audio credits are used up.", refused.message)
         self.assertEqual([e.recoverable for e in errors], [False])
 
@@ -219,8 +299,10 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sessions), 2)
         self.assertNotIn("decisions", sessions[0])
         self.assertEqual(sessions[1]["decisions"]["questions"], QUESTIONS)
-        self.assertEqual(sessions[1]["audio"]["input"]["transcription"],
-                         {"interim_results": True, "language": "en"})
+        self.assertEqual(
+            sessions[1]["audio"]["input"]["transcription"],
+            {"interim_results": True, "language": "en"},
+        )
 
     async def test_questions_and_messages_change_in_place_once_a_second_at_most(self) -> None:
         stt = accelvoice.STT(questions=QUESTIONS, api_key="av_live_test", base_url=self.base_url)
@@ -228,7 +310,9 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         stream.push_frame(frame())
         await asyncio.sleep(0.2)
         moved = [dict(QUESTIONS[0], id="moved")]
-        conversation = [{"role": "user" if n % 2 else "assistant", "content": f"turn {n}"} for n in range(8)]
+        conversation = [
+            {"role": "user" if n % 2 else "assistant", "content": f"turn {n}"} for n in range(8)
+        ]
         with mock.patch("accelvoice.realtime.DECISIONS_UPDATE_INTERVAL_S", 0.3):
             stt.update_options(questions=moved)
             for n in range(1, 9):
